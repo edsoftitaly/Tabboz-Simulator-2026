@@ -1,0 +1,27 @@
+# generate da scripts/bootstrap.sh
+/android/
+/ios/
+/linux/
+/macos/
+/windows/
+/web/
+/test/
+
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+.metadata
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+dist/
+Payload/

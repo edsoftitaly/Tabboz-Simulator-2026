@@ -1,0 +1,198 @@
+name: Build Tabboz 2026
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP: tabboz2026
+  ORG: it.epnaudio
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Genera le cartelle di piattaforma
+        run: bash scripts/bootstrap.sh android
+      - name: Build APK
+        run: flutter build apk --release
+      - run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/Tabboz2026-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dipendenze GTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Genera le cartelle di piattaforma
+        run: bash scripts/bootstrap.sh linux
+      - name: Build Linux
+        run: flutter build linux --release
+      - run: |
+          mkdir -p dist
+          tar -czf dist/Tabboz2026-linux-x64.tar.gz -C build/linux/x64/release bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Genera le cartelle di piattaforma
+        shell: bash
+        run: bash scripts/bootstrap.sh windows
+      - name: Build Windows
+        shell: pwsh
+        run: flutter build windows --release
+      - name: Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath dist/Tabboz2026-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Genera le cartelle di piattaforma
+        run: bash scripts/bootstrap.sh macos
+      - name: Build macOS
+        run: flutter build macos --release
+      - run: |
+          mkdir -p dist
+          APPDIR=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -1)
+          ditto -c -k --sequesterRsrc --keepParent "$APPDIR" dist/Tabboz2026-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Genera le cartelle di piattaforma
+        run: bash scripts/bootstrap.sh ios
+      - name: Build iOS (senza firma)
+        run: flutter build ios --release --no-codesign
+      - name: Impacchetta IPA non firmata
+        run: |
+          mkdir -p dist Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qr dist/Tabboz2026-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: dist/*
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Genera le cartelle di piattaforma
+        run: bash scripts/bootstrap.sh web
+      - name: Build Web
+        run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+      - run: |
+          mkdir -p dist
+          (cd build/web && zip -qr ../../dist/Tabboz2026-web.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: dist/*
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  pages:
+    if: ${{ !github.event.repository.private }}
+    needs: web
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  release:
+    needs: [android, linux, windows, macos, ios, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Pubblica la release "latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -f dist/artifact.tar
+          ls -la dist
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Tabboz Simulator 2026 (build automatica)" \
+            --notes "Build automatica del commit ${GITHUB_SHA::7}.
+
+          - Android: Tabboz2026-android.apk (installa da file, consenti origini sconosciute)
+          - Windows: Tabboz2026-windows-x64.zip (scompatta e lancia tabboz2026.exe)
+          - macOS: Tabboz2026-macos.zip (app non firmata: tasto destro, Apri)
+          - Linux: Tabboz2026-linux-x64.tar.gz (scompatta e lancia bundle/tabboz2026)
+          - iOS: Tabboz2026-ios-unsigned.ipa (va firmata con AltStore, Sideloadly o simili)
+          - Web: Tabboz2026-web.zip"
